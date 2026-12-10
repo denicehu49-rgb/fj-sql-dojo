@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>福建数据上机探查 · SQL 闯关道场</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 左侧导航栏 -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-badge">SQL</div>
+        <div>
+          <h1>上机探查闯关道场</h1>
+          <p class="brand-sub">COPD / 哮喘 · Databend 备战</p>
+        </div>
+      </div>
+
+      <!-- 进度与经验卡片 -->
+      <div class="progress-card">
+        <div class="progress-header">
+          <span id="rank-title">🌱 机房新手</span>
+          <span class="xp-pill" id="xp-display">0 XP</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+        </div>
+        <div class="progress-meta">
+          <span id="progress-text">已通关 0 / 8 关</span>
+          <button class="text-btn" id="reset-progress-btn" title="重置学习进度">重置</button>
+        </div>
+      </div>
+
+      <!-- 闯关地图 -->
+      <div class="nav-section-title">闯关路线（每关约 3–5 分钟）</div>
+      <nav class="level-list" id="level-list"></nav>
+
+      <!-- 随身工具箱 -->
+      <div class="nav-section-title">1-228 随身工具箱</div>
+      <nav class="tool-list">
+        <button class="nav-item tool-btn" data-view="cheatsheet">
+          <span class="nav-icon">🚑</span>
+          <span class="nav-label">报错 4 步自救 & 求助卡</span>
+        </button>
+        <button class="nav-item tool-btn" data-view="dictionary">
+          <span class="nav-icon">📖</span>
+          <span class="nav-label">高频表 & 医保字典速查</span>
+        </button>
+        <button class="nav-item tool-btn" data-view="logbook">
+          <span class="nav-icon">📝</span>
+          <span class="nav-label">探查日志一键生成器</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="ghost-btn" id="theme-toggle">🌙 切换夜间模式</button>
+      </div>
+    </aside>
+
+    <!-- 移动端顶栏 -->
+    <header class="mobile-header">
+      <button class="icon-btn" id="menu-toggle" aria-label="打开菜单">☰</button>
+      <span class="mobile-title">SQL 上机闯关道场</span>
+      <span class="xp-pill" id="mobile-xp">0 XP</span>
+    </header>
+
+    <!-- 主内容区 -->
+    <main class="main-stage" id="main-stage">
+      <!-- 动态渲染关卡或工具箱 -->
+    </main>
+  </div>
+
+  <!-- 庆祝弹窗 -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="levels.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
