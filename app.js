@@ -1,17 +1,22 @@
 (function () {
   const STORAGE_KEY = "fj_sql_dojo_progress_v1";
   const THEME_KEY = "fj_sql_dojo_theme_v1";
+  const ERRLOG_KEY = "fj_sql_dojo_errlog_v3";
 
   const LEVELS = window.DOJO_LEVELS || [];
   const DICT = window.DOJO_DICTIONARY || [];
+  const BLOCKS = window.DOJO_BLOCKS || [];
+  const ERR_TYPES = window.DOJO_ERROR_TYPES || [];
 
   let state = {
-    view: "level", // 'level' | 'cheatsheet' | 'dictionary' | 'logbook'
+    view: "level", // 'level' | 'workflow' | 'cheatsheet' | 'dictionary' | 'logbook'
     currentLevelId: LEVELS[0]?.id || "L0",
     mode: "learn", // 'learn' | 'cloze' | 'code' | 'quiz'
-    completed: {}, // { L0: true, ... }
-    quizAnswers: {}, // { "L0-0": 1, ... }
-    quizChecked: {} // { L0: true }
+    completed: {},
+    quizAnswers: {},
+    quizChecked: {},
+    selectedErrTypeId: ERR_TYPES[0]?.id || "object_not_found",
+    errLogs: []
   };
 
   function loadProgress() {
@@ -20,6 +25,8 @@
       if (saved && typeof saved === "object" && saved.completed) {
         state.completed = saved.completed;
       }
+      const savedLogs = JSON.parse(localStorage.getItem(ERRLOG_KEY) || "[]");
+      if (Array.isArray(savedLogs)) state.errLogs = savedLogs;
     } catch (_) {}
     if (localStorage.getItem(THEME_KEY) === "dark") {
       document.body.classList.add("dark");
@@ -29,6 +36,12 @@
   function saveProgress() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({ completed: state.completed }));
+    } catch (_) {}
+  }
+
+  function saveErrLogs() {
+    try {
+      localStorage.setItem(ERRLOG_KEY, JSON.stringify(state.errLogs));
     } catch (_) {}
   }
 
@@ -163,15 +176,10 @@
         </div>`;
 
     let bodyHtml = "";
-    if (state.mode === "learn") {
-      bodyHtml = renderLearnTab(lv);
-    } else if (state.mode === "quiz") {
-      bodyHtml = renderQuizTab(lv);
-    } else if (state.mode === "cloze") {
-      bodyHtml = renderClozeTab(lv);
-    } else if (state.mode === "code") {
-      bodyHtml = renderFreeCodeTab(lv);
-    }
+    if (state.mode === "learn") bodyHtml = renderLearnTab(lv);
+    else if (state.mode === "quiz") bodyHtml = renderQuizTab(lv);
+    else if (state.mode === "cloze") bodyHtml = renderClozeTab(lv);
+    else if (state.mode === "code") bodyHtml = renderFreeCodeTab(lv);
 
     main.innerHTML = `
       <div class="stage-header">
@@ -206,6 +214,7 @@
       <div class="card">
         <h3>💡 为什么机房里要学这个？</h3>
         <p>${escapeHtml(l.summary)}</p>
+        ${l.plainSummary ? `<div class="plain-box"><strong>🗣️ 用一句话把整段串起来：</strong>${escapeHtml(l.plainSummary)}</div>` : ""}
         <div class="mantra-box"><strong>⚡ 一句话口诀：</strong>${escapeHtml(l.mantra)}</div>
         <ul>
           ${l.points.map((p) => `<li>${escapeHtml(p)}</li>`).join("")}
@@ -229,7 +238,6 @@
 
   function renderClozeTab(lv) {
     const c = lv.cloze;
-    // 把 {{0}} 替换成可输入/点击的 input
     const renderedTemplate = escapeHtml(c.template).replace(/\{\{(\d+)\}\}/g, (_, idx) => {
       const ansLen = Math.max(8, (c.answers[Number(idx)] || "").length + 2);
       return `<input type="text" class="cloze-input" data-blank="${idx}" placeholder="空 ${Number(idx) + 1}" style="width:${ansLen}ch" autocomplete="off" spellcheck="false" />`;
@@ -313,10 +321,7 @@
   }
 
   function normalizeSqlToken(s) {
-    return String(s || "")
-      .trim()
-      .replace(/\s+/g, " ")
-      .toLowerCase();
+    return String(s || "").trim().replace(/\s+/g, " ").toLowerCase();
   }
 
   function bindLevelEvents(lv) {
@@ -328,19 +333,13 @@
       });
     }
 
-    // 填空题交互
     if (state.mode === "cloze" && lv.cloze) {
       const inputs = Array.from(document.querySelectorAll(".cloze-input"));
       let activeInput = inputs[0] || null;
-      inputs.forEach((inp) => {
-        inp.addEventListener("focus", () => {
-          activeInput = inp;
-        });
-      });
+      inputs.forEach((inp) => inp.addEventListener("focus", () => { activeInput = inp; }));
 
       document.querySelectorAll(".word-chip").forEach((chip) => {
         chip.addEventListener("click", () => {
-          // 优先填第一个空着的，否则填当前焦点的
           const target = inputs.find((i) => !i.value.trim()) || activeInput || inputs[0];
           if (target) {
             target.value = chip.dataset.word;
@@ -406,7 +405,6 @@
       });
     }
 
-    // 自由手敲 SQL 交互
     if (state.mode === "code" && lv.freeCode) {
       const editor = document.getElementById("sql-editor");
       document.getElementById("run-sql-btn").addEventListener("click", () => {
@@ -451,7 +449,6 @@
       });
     }
 
-    // 情景选择题交互
     if (state.mode === "quiz" && lv.questions) {
       document.querySelectorAll(".quiz-opt").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -504,92 +501,237 @@
     }
   }
 
-  // ==================== 工具箱视图 ====================
-  function renderCheatsheet() {
+  // ==================== 新增：上机全流程 & 拆块指南 ====================
+  function renderWorkflow() {
     const main = document.getElementById("main-stage");
     main.innerHTML = `
       <div class="stage-header">
-        <div class="level-kicker">🚑 1-228 随身工具箱</div>
-        <h2>机房报错 4 步自救卡 & 4 行求助卡生成器</h2>
-        <p class="stage-desc">进机房前扫一眼，出机房 10 秒填完求助卡一键复制发给我。</p>
+        <div class="level-kicker">🗺️ 1-228 → 1-229 全流程保姆级 SOP</div>
+        <h2>上机全流程指南：从传代码、拆块跑到回办公室记报错</h2>
+        <p class="stage-desc">完全照着下面 4 个阶段点就行，再也不用怕进了机房不知道点哪里、怎么拆脚本、报错怎么记！</p>
       </div>
 
       <div class="card">
-        <h3>🧭 机房报错 4 步自救流程</h3>
-        <div class="flow-steps">
-          <div class="flow-step">
-            <span class="flow-num">1</span>
-            <strong>看报错核心英文词</strong>
-            <p style="font-size:13px;color:var(--text-muted);margin:6px 0 0;">
-              • Object not found → 查表名<br/>
-              • Column not found → 查列名/双引号<br/>
-              • Cast/Parse error → 换 TRY_CAST<br/>
-              • Memory/Timeout → 缩单月/拆表
-            </p>
+        <h3>🚀 四阶段操作总览</h3>
+        <div class="stage-timeline">
+          <div class="stage-step">
+            <h4>阶段 1：进机房前（1-228 办公室，2 分钟）</h4>
+            <ul>
+              <li><strong>传代码进云桌面</strong>：把本地 v3 脚本（<code class="inline-code">00</code>、<code class="inline-code">01</code>、<code class="inline-code">02</code>、<code class="inline-code">03</code>、<code class="inline-code">04_R</code>）发给管理员，经 <strong>腾讯通 RTX</strong> 导入你的账号（<code class="inline-code">fjcdc00x</code>）。</li>
+              <li><strong>清空随身物品</strong>：手机、电脑、纸、笔、U 盘全部留在 1-228（机房 2 个摄像头实时抓拍报警）。</li>
+              <li><strong>红线铭记</strong>：绝不查特定医院名、特定姓名、特定身份证号。</li>
+            </ul>
           </div>
-          <div class="flow-step">
-            <span class="flow-num">2</span>
-            <strong>现场微调跑通</strong>
-            <p style="font-size:13px;color:var(--text-muted);margin:6px 0 0;">
-              能当场改通就直接跑，出机房顺手记到探查日志里。
-            </p>
+
+          <div class="stage-step">
+            <h4>阶段 2：开机与登录（1-229 机房，1 分钟）</h4>
+            <ul>
+              <li>扫脸进门并随手关门 → 登录云桌面 <code class="inline-code">fjcdc00x</code> → 打开 <strong>腾讯通 RTX</strong> 保存刚传进来的脚本。</li>
+              <li>打开 <strong>Chrome 浏览器</strong> → 点“数据湖”快捷方式登录平台 → 进入 <strong>福建省疾控中心项目组001</strong>。</li>
+              <li>记住共用库名 <code class="inline-code">kfly_fjcdc</code>，你建的所有新表统一叫 <code class="inline-code">kfly_fjcdc.thu_resp_*</code>（绝不和同组撞表）。</li>
+            </ul>
           </div>
-          <div class="flow-step">
-            <span class="flow-num">3</span>
-            <strong>贴给机房 4B 模型</strong>
-            <p style="font-size:13px;color:var(--text-muted);margin:6px 0 0;">
-              双击变红节点看摘要日志，把报错 + 对应 10 行 SQL 贴给内置 Gemma4 4B 模型修。
-            </p>
+
+          <div class="stage-step">
+            <h4>阶段 3：每个脚本怎么拆开跑？（记住下面代码块编号！）</h4>
+            <ul>
+              <li><strong><code class="inline-code">00_一键摸底SQL</code>（在 数据开发 → SQL 开发）</strong>：不要全选一次跑！按 <code class="inline-code">00-M1</code> 到 <code class="inline-code">00-M5</code> <strong>逐段选中运行</strong>，只看屏幕打印的统计数。</li>
+              <li><strong><code class="inline-code">02_extract</code>（在 作业开发 → 通用混合编排作业）</strong>：算法搜 <code class="inline-code">databend</code>，拖 4 个矩形框用箭头依次连线：<code class="inline-code">02-N1</code> → <code class="inline-code">02-N2</code> → <code class="inline-code">02-N3</code> → <code class="inline-code">02-N4</code>。</li>
+              <li><strong><code class="inline-code">03_extract</code>（作业开发）</strong>：第一天只拖第一梯队 <code class="inline-code">03-A1</code> → <code class="inline-code">03-A2</code>（已确认开通的病案表）；确认医院表开通后再连 <code class="inline-code">03-B1~B4</code>。</li>
+              <li><strong>★ 跑完必做：增量抓取挂表</strong>：作业跑绿后，点右上角 SQL 小框或进 <strong>数据管理 → 选 kfly_fjcdc → 增量抓取</strong>，勾选 <code class="inline-code">thu_resp_*</code> 新表挂出。</li>
+              <li><strong><code class="inline-code">04_R</code>（云桌面 RStudio Server）</strong>：先填好 <code class="inline-code">jdbc_url</code> 内网 IP:端口 → 运行第 1 行 <code class="inline-code">-Xmx8g</code> + 连接段（弹窗输密码）→ 跑完去右下角 <strong>Files → r_results_thu</strong> 看结果！</li>
+            </ul>
           </div>
-          <div class="flow-step">
-            <span class="flow-num">4</span>
-            <strong>脑记 4 行回 1-228</strong>
-            <p style="font-size:13px;color:var(--text-muted);margin:6px 0 0;">
-              还搞不定别硬耗！脑记下方 4 行信息，走回 1-228 立刻发给我迭代。
-            </p>
+
+          <div class="stage-step">
+            <h4>阶段 4：报错后怎么办？什么时候立刻回 1-228 办公室？（免审核导 log！）</h4>
+            <div class="decision-grid">
+              <div class="compare-box good">
+                <div class="compare-title">✅ 情况 A：现场 1 分钟能搞定</div>
+                <ul style="margin:0;padding-left:18px;font-size:13.5px;">
+                  <li>漏分号、中文括号、复制少了一行 → 当场补上。</li>
+                  <li><code class="inline-code">Unknown column</code> → 去【数据管理】点开表看一眼真实列名改掉。</li>
+                  <li>简单语法报错 → 双击变红节点看摘要，贴给机房 <strong>4B 模型（Gemma4）</strong>修。</li>
+                </ul>
+              </div>
+              <div class="compare-box bad">
+                <div class="compare-title">🏃 情况 B：别死磕！立刻走回 1-228 速记</div>
+                <ul style="margin:0;padding-left:18px;font-size:13.5px;">
+                  <li>4B 模型思考超过 2 分钟仍没修好；</li>
+                  <li>出现 <strong>Memory limit / Timeout / Java heap space</strong>；</li>
+                  <li>同一代码块连续报错 2 次，或结果 0 行/异常；</li>
+                  <li><strong>不用走审核导 log！</strong>脑记【编号 + 报错英文词】回 1-228 填速记卡粘给我！</li>
+                </ul>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
       <div class="card">
-        <h3>🆘 4 行求助卡一键生成器</h3>
-        <div class="form-grid">
-          <div class="form-field">
-            <label>1. 运行入口</label>
-            <select id="help-entry">
-              <option value="SQL开发">SQL开发</option>
-              <option value="作业开发（节点）">作业开发（节点）</option>
-              <option value="RStudio Server">RStudio Server</option>
-            </select>
-          </div>
-          <div class="form-field">
-            <label>2. 目标表与动作</label>
-            <input id="help-target" placeholder="例：在 table227322 筛 2024年1月 吸入药" />
-          </div>
-          <div class="form-field full">
-            <label>3. 报错核心英文词</label>
-            <input id="help-err" placeholder="例：Unknown column 'medc_days' 或 Memory limit exceeded" />
-          </div>
-          <div class="form-field full">
-            <label>4. 触发位置（对应脚本第几行 & 现场是否手改过）</label>
-            <input id="help-loc" placeholder="例：00_一键摸底SQL 第 63 行（现场未手改）" />
-          </div>
+        <h3>📋 全部脚本拆块编号速查表（回办公室报编号，我秒定位行号）</h3>
+        <div class="result-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>代码块编号</th><th>所属脚本</th><th>平台运行入口</th><th>这一块干什么 / 产出表</th></tr>
+            </thead>
+            <tbody>
+              ${BLOCKS.map(
+                (b) => `
+                <tr>
+                  <td><strong><code>${escapeHtml(b.id)}</code></strong></td>
+                  <td>${escapeHtml(b.file)}</td>
+                  <td><span class="inline-code">${escapeHtml(b.entry)}</span></td>
+                  <td>${escapeHtml(b.desc)}</td>
+                </tr>`
+              ).join("")}
+            </tbody>
+          </table>
         </div>
         <div class="btn-row">
-          <button class="btn btn-primary" id="copy-help-btn">📋 一键复制 4 行求助卡</button>
+          <button class="btn btn-primary" id="goto-cheatsheet-btn">🚑 直达【报错速查 & 办公室速记卡】 →</button>
         </div>
       </div>
     `;
 
-    document.getElementById("copy-help-btn").addEventListener("click", () => {
-      const txt = [
-        "【报错求助卡】",
-        `1. 运行入口：${document.getElementById("help-entry").value}`,
-        `2. 目标表与动作：${document.getElementById("help-target").value || "（待填）"}`,
-        `3. 报错核心英文词：${document.getElementById("help-err").value || "（待填）"}`,
-        `4. 触发位置：${document.getElementById("help-loc").value || "（待填）"}`
-      ].join("\n");
-      copyText(txt, "已复制 4 行求助卡！可以直接粘贴发给我");
+    document.getElementById("goto-cheatsheet-btn").addEventListener("click", () => {
+      state.view = "cheatsheet";
+      render();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  }
+
+  // ==================== 升级：报错速查 + 办公室免导 log 代码块报错速记本 ====================
+  function renderCheatsheet() {
+    const main = document.getElementById("main-stage");
+    const curErr = ERR_TYPES.find((e) => e.id === state.selectedErrTypeId) || ERR_TYPES[0];
+
+    const logsHtml =
+      state.errLogs.length === 0
+        ? `<div style="font-size:13.5px;color:var(--text-muted);padding:10px 0;">当前清单为空。从机房回 1-228 后，选好代码块编号和报错类型点“加入清单”，可连续记多条再一键复制发给我！</div>`
+        : state.errLogs
+            .map(
+              (item, idx) => `
+          <div class="err-log-item">
+            <div>
+              <strong><code>${escapeHtml(item.blockId)}</code></strong>
+              <span class="inline-code">${escapeHtml(item.entry)}</span>
+              <span class="inline-code">${escapeHtml(item.errType)}</span>
+              <div style="margin-top:4px;">报错/现象：${escapeHtml(item.detail)}（现场改动：${escapeHtml(item.edited)}）</div>
+            </div>
+            <button type="button" class="err-log-del" data-del="${idx}" title="删除这条">✕ 删除</button>
+          </div>`
+            )
+            .join("");
+
+    main.innerHTML = `
+      <div class="stage-header">
+        <div class="level-kicker">🚑 1-228 办公室免导 log 速记神器</div>
+        <h2>机房报错速查 & 代码块报错速记卡</h2>
+        <p class="stage-desc">出机房花 30 秒点选【哪个代码块】+【什么报错】，立即看原因速查，并一键导出结构化表格粘给我秒解！</p>
+      </div>
+
+      <div class="card">
+        <h3>⚡ 第 1 步：点选报错类型（秒看原因与处理建议）</h3>
+        <div class="err-chip-group" id="err-chip-group">
+          ${ERR_TYPES.map(
+            (e) =>
+              `<button type="button" class="err-chip ${e.id === curErr.id ? "active" : ""}" data-errid="${e.id}">${escapeHtml(e.label)}</button>`
+          ).join("")}
+        </div>
+        <div class="instant-hint">
+          <div><strong>🔍 大白话原因：</strong>${escapeHtml(curErr.cause)}</div>
+          <div style="margin-top:6px;"><strong>🛠️ 怎么处理：</strong>${escapeHtml(curErr.action)}</div>
+        </div>
+
+        <h3 style="margin-top:18px;">📝 第 2 步：记录这次出错的代码块（支持连续记多条）</h3>
+        <div class="form-grid">
+          <div class="form-field full">
+            <label>出错的代码块编号（自动对应脚本和入口）</label>
+            <select id="err-block-select">
+              ${BLOCKS.map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.id)} ｜ ${escapeHtml(b.entry)} ｜ ${escapeHtml(b.desc)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-field full">
+            <label>脑记核心英文词 / 异常现象（越具体越好，严禁写患者隐私）</label>
+            <input id="err-detail-input" placeholder="例：Unknown column 'medc_days' 或 跑了3分钟报 Memory limit exceeded" />
+          </div>
+          <div class="form-field full">
+            <label>在机房现场是否手改过这一块代码？</label>
+            <input id="err-edited-input" value="否（原版v3直接跑）" />
+          </div>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="add-errlog-btn">➕ 加入本次报错速记清单</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>📋 本次办公室报错速记清单（共 ${state.errLogs.length} 条）</h3>
+        <div class="err-log-list">${logsHtml}</div>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="copy-errlogs-btn">📋 一键复制整张报错表（直接粘给 AI）</button>
+          <button class="btn btn-secondary" id="clear-errlogs-btn">🗑️ 清空清单</button>
+        </div>
+      </div>
+    `;
+
+    document.querySelectorAll(".err-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        state.selectedErrTypeId = chip.dataset.errid;
+        renderCheatsheet();
+      });
+    });
+
+    document.getElementById("add-errlog-btn").addEventListener("click", () => {
+      const blockId = document.getElementById("err-block-select").value;
+      const blk = BLOCKS.find((b) => b.id === blockId) || { id: blockId, entry: "未知" };
+      const detail = document.getElementById("err-detail-input").value.trim() || curErr.label;
+      const edited = document.getElementById("err-edited-input").value.trim() || "否";
+      state.errLogs.push({
+        blockId: blk.id,
+        entry: blk.entry,
+        errType: curErr.label,
+        detail,
+        edited
+      });
+      saveErrLogs();
+      showToast(`已记录 ${blk.id} 的报错！可继续记下一条或一键复制发我`);
+      renderCheatsheet();
+    });
+
+    document.querySelectorAll(".err-log-del").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.errLogs.splice(Number(btn.dataset.del), 1);
+        saveErrLogs();
+        renderCheatsheet();
+      });
+    });
+
+    document.getElementById("copy-errlogs-btn").addEventListener("click", () => {
+      if (state.errLogs.length === 0) {
+        showToast("清单还是空的，请先选一个代码块点“加入清单”！");
+        return;
+      }
+      const today = new Date().toISOString().slice(0, 10);
+      const lines = [
+        `### 【机房报错速记反馈】（日期：${today}）`,
+        "| 代码块编号 | 运行入口 | 报错类型 | 报错核心英文词 / 异常现象 | 现场是否改过代码 |",
+        "| :--- | :--- | :--- | :--- | :--- |"
+      ];
+      state.errLogs.forEach((it) => {
+        lines.push(`| ${it.blockId} | ${it.entry} | ${it.errType} | ${it.detail} | ${it.edited} |`);
+      });
+      copyText(lines.join("\n"), "已复制整张 Markdown 报错表！直接粘贴发给我即可秒解");
+    });
+
+    document.getElementById("clear-errlogs-btn").addEventListener("click", () => {
+      if (state.errLogs.length === 0) return;
+      if (confirm("确定清空当前报错速记清单吗？")) {
+        state.errLogs = [];
+        saveErrLogs();
+        renderCheatsheet();
+      }
     });
   }
 
@@ -598,11 +740,11 @@
     main.innerHTML = `
       <div class="stage-header">
         <div class="level-kicker">📖 1-228 随身工具箱</div>
-        <h2>高频表名 & 医保官方字典速查</h2>
-        <p class="stage-desc">支持按表名、代码（如 41、J44、93.90）或中文关键词秒搜。</p>
+        <h2>高频表名、kfly_fjcdc 规范 & 医保官方字典速查</h2>
+        <p class="stage-desc">支持按表名、代码（如 kfly_fjcdc、41、J44、93.90、Xmx8g）或中文关键词秒搜。</p>
       </div>
       <div class="card">
-        <input type="text" class="search-input" id="dict-search" placeholder="🔍 搜索表名、码值或关键词（例如：table227322、41、死亡、无创）..." />
+        <input type="text" class="search-input" id="dict-search" placeholder="🔍 搜索表名、码值或关键词（例如：kfly_fjcdc、b01_swxx、41、死亡、Xmx8g）..." />
         <div class="result-table-wrap">
           <table class="data-table">
             <thead>
@@ -658,31 +800,31 @@
           </div>
           <div class="form-field">
             <label>本次进机房唯一目标</label>
-            <input id="log-goal" placeholder="例：核对32张表清单并跑完 00_一键摸底SQL" />
+            <input id="log-goal" placeholder="例：跑完 00-M1~M5，确认医院表开通情况" />
           </div>
           <div class="form-field full">
-            <label>table263682（医保诊断表）核对结果</label>
-            <input id="log-t1" placeholder="例：2022–2024，去重前 __ 万，去重后 __ 万，COPD __ 行" />
+            <label>00-M1 已开通表 & default_update_time 情况</label>
+            <input id="log-m1" placeholder="例：已开通 exam_report_master，暂未见 lis_*；含 default_update_time" />
           </div>
           <div class="form-field full">
-            <label>table227333（医保就诊主表）核对结果</label>
+            <label>00-M2 table263682（医保诊断表）核对结果</label>
+            <input id="log-t1" placeholder="例：2020–2024，去重前 __ 万，去重后 __ 万，COPD __ 行" />
+          </div>
+          <div class="form-field full">
+            <label>00-M3 table227333（医保就诊主表）核对结果</label>
             <input id="log-t2" placeholder="例：2024年 med_type Top 3：11 / 21 / 41" />
           </div>
           <div class="form-field full">
-            <label>table227322（医保费用明细）核对结果</label>
+            <label>00-M4 table227322（医保费用明细）核对结果</label>
             <input id="log-t3" placeholder="例：2024-01 吸入药 __ 行，prd_days 填充率 __%" />
           </div>
           <div class="form-field full">
-            <label>case_base_info / case_operate_record（病案）核对结果</label>
+            <label>00-M5 case_base_info / case_operate_record（病案）核对结果</label>
             <input id="log-t4" placeholder="例：2020–2024，93.90 无创 __ 次，96.7 有创 __ 次" />
           </div>
           <div class="form-field full">
-            <label>其他已开通医院表（有无 exam_* / lis_* / outp_* / inp_*）</label>
-            <input id="log-t5" placeholder="例：已开通 exam_report_info，暂未见 lis_*" />
-          </div>
-          <div class="form-field full">
-            <label>遇到的报错或疑问</label>
-            <textarea id="log-err" rows="2" placeholder="无报错可留空，有报错按 4 行求助卡填写"></textarea>
+            <label>遇到的报错或疑问（可留空，或在【报错速记卡】里单独复制表格）</label>
+            <textarea id="log-err" rows="2" placeholder="例：02-N4 报 Memory limit exceeded"></textarea>
           </div>
         </div>
         <div class="btn-row">
@@ -696,11 +838,11 @@
         `### 探查记录（日期：${document.getElementById("log-date").value}）`,
         `- **本次进机房唯一目标**：${document.getElementById("log-goal").value || "（待填）"}`,
         `- **核对结果摘要**：`,
-        `  - \`table263682\`：${document.getElementById("log-t1").value || "未探查"}`,
-        `  - \`table227333\`：${document.getElementById("log-t2").value || "未探查"}`,
-        `  - \`table227322\`：${document.getElementById("log-t3").value || "未探查"}`,
-        `  - \`case_base_info / case_operate_record\`：${document.getElementById("log-t4").value || "未探查"}`,
-        `  - 其他医院表：${document.getElementById("log-t5").value || "未探查"}`,
+        `  - \`00-M1\` 已开通表情况：${document.getElementById("log-m1").value || "未探查"}`,
+        `  - \`00-M2\` \`table263682\`：${document.getElementById("log-t1").value || "未探查"}`,
+        `  - \`00-M3\` \`table227333\`：${document.getElementById("log-t2").value || "未探查"}`,
+        `  - \`00-M4\` \`table227322\`：${document.getElementById("log-t3").value || "未探查"}`,
+        `  - \`00-M5\` \`case_base_info / case_operate_record\`：${document.getElementById("log-t4").value || "未探查"}`,
         `- **报错/疑问**：${document.getElementById("log-err").value || "无"}`
       ].join("\n");
       copyText(md, "已复制 Markdown 探查日志！");
@@ -735,12 +877,12 @@
   function render() {
     updateSidebar();
     if (state.view === "level") renderLevel();
+    else if (state.view === "workflow") renderWorkflow();
     else if (state.view === "cheatsheet") renderCheatsheet();
     else if (state.view === "dictionary") renderDictionary();
     else if (state.view === "logbook") renderLogbook();
   }
 
-  // 全局绑定
   document.addEventListener("DOMContentLoaded", () => {
     loadProgress();
 
@@ -749,6 +891,7 @@
         state.view = btn.dataset.view;
         closeMobileMenu();
         render();
+        window.scrollTo({ top: 0, behavior: "smooth" });
       });
     });
 
